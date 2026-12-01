@@ -3,7 +3,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from app.db import db
 from app.services.common import row_to_dict
-from app.services import drop_veil
 
 router = APIRouter(tags=["钟规"])
 
@@ -17,12 +16,14 @@ class RulesPatch(BaseModel):
     auto_unfreeze: int | None = None
 
 
-def _panel_rules_get_impl():
+@router.get("/钟规")
+def get_rules():
     with db() as conn:
         return row_to_dict(conn.execute("SELECT * FROM clock_rules WHERE id=1").fetchone())
 
 
-def _panel_rules_impl(body: RulesPatch):
+@router.patch("/钟规")
+def patch_rules(body: RulesPatch):
     with db() as conn:
         row = conn.execute("SELECT * FROM clock_rules WHERE id=1").fetchone()
         if not row:
@@ -49,20 +50,3 @@ def _panel_rules_impl(body: RulesPatch):
              source_down_policy, auto_unfreeze),
         )
         return row_to_dict(conn.execute("SELECT * FROM clock_rules WHERE id=1").fetchone())
-
-@router.patch("/钟规")
-def patch_rules(body: RulesPatch):
-    out = _panel_rules_impl(body)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return drop_veil.after_policy(_sc, out)
-
-@router.get("/钟规")
-def get_rules():
-    out = _panel_rules_get_impl()
-    with db() as _sc:
-        return drop_veil.overlay_overview(out, _sc)
-

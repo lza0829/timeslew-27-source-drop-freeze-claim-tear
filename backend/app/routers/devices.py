@@ -1,9 +1,8 @@
 from __future__ import annotations
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from app.db import db
 from app.services.common import row_to_dict
-from app.services import drop_veil
 
 router = APIRouter(tags=["设备钟册"])
 
@@ -14,7 +13,8 @@ class DevicePatch(BaseModel):
     note: str | None = None
 
 
-def _panel_devices_list_impl():
+@router.get("/设备")
+def list_devices():
     with db() as conn:
         rows = conn.execute("SELECT * FROM devices ORDER BY id").fetchall()
         return [row_to_dict(r) for r in rows]
@@ -29,7 +29,8 @@ def get_device(device_id: int):
         return row_to_dict(row)
 
 
-def _panel_device_impl(device_id: int, body: DevicePatch):
+@router.patch("/设备/{device_id}")
+def patch_device(device_id: int, body: DevicePatch):
     with db() as conn:
         row = conn.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone()
         if not row:
@@ -58,20 +59,3 @@ def retire_device(device_id: int):
             raise HTTPException(409, "有在途校时单，拒绝退役")
         conn.execute("DELETE FROM devices WHERE id=?", (device_id,))
         return {"结果": "已退役", "设备": row["name"]}
-
-@router.patch("/设备/{device_id}")
-def patch_device(device_id: int, body: DevicePatch):
-    out = _panel_device_impl(device_id, body)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return drop_veil.after_action(_sc, out)
-
-@router.get("/设备")
-def list_devices():
-    out = _panel_devices_list_impl()
-    with db() as _sc:
-        return drop_veil.overlay_overview(out, _sc)
-

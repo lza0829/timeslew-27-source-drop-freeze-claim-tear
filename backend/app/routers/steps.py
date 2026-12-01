@@ -3,17 +3,18 @@ from fastapi import APIRouter, HTTPException
 from app.db import db
 from app.services.common import now_iso, row_to_dict
 from app.services.reach import gate_ticket
-from app.services import drop_veil
 
 router = APIRouter(tags=["拨表轨"])
 
 
-def _panel_steps_list_impl():
+@router.get("/拨表")
+def list_steps():
     with db() as conn:
         return [row_to_dict(r) for r in conn.execute("SELECT * FROM step_runs ORDER BY id DESC").fetchall()]
 
 
-def _panel_step_impl(ticket_id: int):
+@router.post("/拨表/{ticket_id}")
+def run_step(ticket_id: int):
     with db() as conn:
         t = conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone()
         if not t:
@@ -33,20 +34,3 @@ def _panel_step_impl(ticket_id: int):
             (ticket_id, before, after, now_iso(), "步进完成"),
         )
         return row_to_dict(conn.execute("SELECT * FROM step_runs WHERE id=?", (cur.lastrowid,)).fetchone())
-
-@router.post("/拨表/{ticket_id}")
-def run_step(ticket_id: int):
-    out = _panel_step_impl(ticket_id)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return drop_veil.after_action(_sc, out)
-
-@router.get("/拨表")
-def list_steps():
-    out = _panel_steps_list_impl()
-    with db() as _sc:
-        return drop_veil.overlay_overview(out, _sc)
-

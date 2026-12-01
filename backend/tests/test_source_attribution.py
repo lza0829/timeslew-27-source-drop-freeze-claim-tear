@@ -86,13 +86,32 @@ def main() -> int:
     c2 = fresh_client()
     set_policy(c2, "冻结")
     tb = open_ticket(c2, source_id=MAIN, mode="缓变")
+    tbid = tb["id"]
     set_reachable(c2, MAIN, 0)
-    c2.post(f"/api/拧表/{tb['id']}", json={"apply_ms": 500})
+    c2.post(f"/api/拧表/{tbid}", json={"apply_ms": 500})
+    # 对读屏独立复核（不依赖校时单页）：源格不可达与票据冻结同屏对齐
+    align2 = get(c2, "/对读")
+    align_main2 = next(s for s in align2["源钟"] if s["id"] == MAIN)
+    align_tb = next(x for x in align2["校时单"] if x["id"] == tbid)
+    check("对读屏-源格独立显示主源不可达", align_main2["reachable"] == 0, "")
+    check("对读屏-冻单独立显示冻结标记", align_tb["frozen"] == 1, f"frozen={align_tb['frozen']}")
+    check("对读屏-不可达与冻结同屏一致",
+          align_main2["reachable"] == 0 and align_tb["frozen"] == 1, "")
+    # 未处置项还亮着时，对读源格不能自称已处置齐：冻单仍属在途，没有任何成功收口
+    check("对读屏-未处置项仍在途未收口", align_tb["status"] == "在途", f"status={align_tb['status']}")
     audit2 = get(c2, "/掉线审计")
-    deny = next(a for a in audit2 if a["event"] == "拧表拒绝" and a["ticket_id"] == tb["id"])
+    deny = next(a for a in audit2 if a["event"] == "拧表拒绝" and a["ticket_id"] == tbid)
     check("对拍-冻结臂拧表拒绝 allowed=0", deny["allowed"] == 0 and deny["frozen"] == 1, "")
     check("对拍-冻结臂拒绝行仍属原源", deny["target_source_id"] == MAIN,
           f"target_source_id={deny['target_source_id']}")
+    # 审计翻到处置行时，冻结标记与源可达口径同屏：拒绝行 frozen=1 且对应源确为不可达
+    check("审计-拒绝行冻结与源不可达同屏对齐",
+          deny["frozen"] == 1 and align_main2["reachable"] == 0, "")
+    # 掉线处置写口（PATCH 源钟）与拧表推进分开可测：单独打写口只改可达/冻结，不产生拧表记录
+    slew_before = len(get(c2, "/拧表"))
+    set_reachable(c2, BACKUP, 0)
+    set_reachable(c2, BACKUP, 1)
+    check("写口-单切可达不产生拧表记录", len(get(c2, "/拧表")) == slew_before, "")
 
     width = max(len(n) for n, _, _ in results)
     failed = 0

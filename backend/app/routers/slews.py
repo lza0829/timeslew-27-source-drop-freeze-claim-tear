@@ -4,7 +4,6 @@ from pydantic import BaseModel
 from app.db import db
 from app.services.common import now_iso, row_to_dict
 from app.services.reach import gate_ticket
-from app.services import drop_veil
 
 router = APIRouter(tags=["拧表轨"])
 
@@ -13,12 +12,14 @@ class SlewTick(BaseModel):
     apply_ms: int = 500
 
 
-def _panel_slews_list_impl():
+@router.get("/拧表")
+def list_slews():
     with db() as conn:
         return [row_to_dict(r) for r in conn.execute("SELECT * FROM slew_runs ORDER BY id DESC").fetchall()]
 
 
-def _panel_slew_impl(ticket_id: int, body: SlewTick):
+@router.post("/拧表/{ticket_id}")
+def run_slew(ticket_id: int, body: SlewTick):
     with db() as conn:
         t = conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone()
         if not t:
@@ -43,20 +44,3 @@ def _panel_slew_impl(ticket_id: int, body: SlewTick):
             (ticket_id, rules["slew_rate_ppm"], new_remain, now_iso(), "拧表推进"),
         )
         return row_to_dict(conn.execute("SELECT * FROM slew_runs WHERE id=?", (cur.lastrowid,)).fetchone())
-
-@router.post("/拧表/{ticket_id}")
-def run_slew(ticket_id: int, body: SlewTick):
-    out = _panel_slew_impl(ticket_id, body)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return drop_veil.after_action(_sc, out)
-
-@router.get("/拧表")
-def list_slews():
-    out = _panel_slews_list_impl()
-    with db() as _sc:
-        return drop_veil.overlay_overview(out, _sc)
-

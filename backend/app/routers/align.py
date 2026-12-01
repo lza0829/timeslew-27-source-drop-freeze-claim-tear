@@ -2,14 +2,12 @@ from __future__ import annotations
 from fastapi import APIRouter
 from app.db import db
 from app.services.common import now_iso, row_to_dict
-from app.services import drop_veil
-from app.services import drop_veil_ledger
-from app.services import drop_veil_panel
 
 router = APIRouter(tags=["对读屏"])
 
 
-def _panel_align_impl():
+@router.get("/对读")
+def align_view():
     with db() as conn:
         devices = [row_to_dict(r) for r in conn.execute("SELECT * FROM devices ORDER BY id").fetchall()]
         sources = [row_to_dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY id").fetchall()]
@@ -31,10 +29,3 @@ def _panel_align_impl():
             "漂移": drifts,
             "投影桶": bucket,
         }
-
-@router.get("/对读")
-def align_view():
-    out = _panel_align_impl()
-    with db() as _sc:
-        return drop_veil_panel.panel_align_overlay(drop_veil_ledger.shadow_align_counts(drop_veil.overlay_overview(out, _sc)), _sc)
-

@@ -6,7 +6,6 @@ from app.services.common import now_iso, row_to_dict
 from app.services.reach import (
     get_rules, relock_to_source, write_audit,
 )
-from app.services import drop_veil
 
 router = APIRouter(tags=["校时单"])
 
@@ -17,12 +16,14 @@ class OpenSync(BaseModel):
     mode: str = Field(description="步进 或 缓变")
 
 
-def _panel_tickets_impl():
+@router.get("/校时单")
+def list_tickets():
     with db() as conn:
         return [row_to_dict(r) for r in conn.execute("SELECT * FROM sync_tickets ORDER BY id DESC").fetchall()]
 
 
-def _panel_open_impl(body: OpenSync):
+@router.post("/校时单")
+def open_ticket(body: OpenSync):
     if body.mode not in ("步进", "缓变"):
         raise HTTPException(400, "mode 只能是 步进 或 缓变")
     with db() as conn:
@@ -74,13 +75,20 @@ def _panel_open_impl(body: OpenSync):
         return ticket
 
 
-def _panel_close_impl(ticket_id: int):
+@router.post("/校时单/{ticket_id}/收口")
+def close_ticket(ticket_id: int):
     with db() as conn:
         t = conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone()
         if not t:
             raise HTTPException(404, "校时单不存在")
         if t["status"] != "在途":
             raise HTTPException(409, "校时单不在途")
+        # 掉线处置未结（冻单）不得收口冒充已处置：须先解冻把源处置闭环
+        if t["frozen"]:
+            raise HTTPException(
+                409,
+                f"校时单已冻结（{t['frozen_reason'] or '源不可达'}），掉线处置未结，不能收口",
+            )
         conn.execute(
             "UPDATE sync_tickets SET status=?, closed_at=? WHERE id=?",
             ("已收口", now_iso(), ticket_id),
@@ -89,7 +97,8 @@ def _panel_close_impl(ticket_id: int):
         return row_to_dict(conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone())
 
 
-def _panel_rollback_impl(ticket_id: int):
+@router.post("/校时单/{ticket_id}/失败回滚")
+def rollback_ticket(ticket_id: int):
     with db() as conn:
         t = conn.execute("SELECT * FROM sync_tickets WHERE id=?", (ticket_id,)).fetchone()
         if not t:
@@ -152,40 +161,3 @@ def switch_ticket_source(ticket_id: int, body: ManualSwitch):
         return relock_to_source(conn, row_to_dict(t), row_to_dict(new_source),
                                 policy=get_rules(conn)["source_down_policy"],
                                 event="人工切源重锁", detail=f"人工切到源#{new_source['id']}")
-
-@router.post("/校时单")
-def open_ticket(body: OpenSync):
-    out = _panel_open_impl(body)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return drop_veil.after_action(_sc, out)
-
-@router.get("/校时单")
-def list_tickets():
-    out = _panel_tickets_impl()
-    with db() as _sc:
-        return drop_veil.overlay_overview(out, _sc)
-
-@router.post("/校时单/{ticket_id}/收口")
-def close_ticket(ticket_id: int):
-    out = _panel_close_impl(ticket_id)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return drop_veil.after_action(_sc, out)
-
-@router.post("/校时单/{ticket_id}/失败回滚")
-def rollback_ticket(ticket_id: int):
-    out = _panel_rollback_impl(ticket_id)
-    if not isinstance(out, dict):
-        return out
-    if out.get("错误") or out.get("ok") is False:
-        return out
-    with db() as _sc:
-        return drop_veil.after_action(_sc, out)
-

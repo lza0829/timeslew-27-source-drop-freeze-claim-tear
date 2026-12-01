@@ -50,6 +50,11 @@ def part_a_rollback() -> None:
               f"{after_t['target_ms']} vs {before_t['target_ms']}")
         check("A-属源版本未自增", after_t["source_version"] == 0, f"ver={after_t['source_version']}")
         check("A-未留半截冻结", after_t["frozen"] == 0, f"frozen={after_t['frozen']}")
+        # 冻结水位半截再对一次：回滚后冻结水位必须与掉线前完全一致（含 frozen_reason）
+        check("A-冻结水位回到掉线前",
+              after_t["frozen"] == before_t["frozen"] == 0
+              and after_t["frozen_reason"] == before_t["frozen_reason"] is None,
+              f"frozen={after_t['frozen']} reason={after_t['frozen_reason']}")
         # 没有脏审计切源成功行
         audit = get(c, "/掉线审计")
         dirty = [a for a in audit if a["event"] == "源掉线切源重锁" and a["ticket_id"] == tid]
@@ -91,6 +96,9 @@ def part_b_concurrent() -> None:
     final_t = ticket(c, tid)
     check("B-终态主源不可达", final_src["reachable"] == 0, f"reachable={final_src['reachable']}")
     check("B-票据已冻结", final_t["frozen"] == 1, f"frozen={final_t['frozen']}")
+    # 可达列与冻结标记同屏对齐：不可达 ⇔ 已冻结，不允许只亮一边
+    check("B-不可达与冻结同屏一致",
+          final_src["reachable"] == 0 and final_t["frozen"] == 1, "")
     check("B-目标未被脏写", final_t["target_ms"] == original_target,
           f"{final_t['target_ms']} vs {original_target}")
     check("B-仍属原源", final_t["source_id"] == MAIN, f"source_id={final_t['source_id']}")
